@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -690,41 +691,46 @@ func GetConfigHelp(entries []string) map[string]string {
 	return output
 }
 
+// promptInput is where AskConfirm and AskVariable read answers.
+var promptInput io.Reader = os.Stdin
+
+// AskConfirm asks until it reads yes or no. When no more input can be read,
+// such as when stdin is closed or not a terminal, asking again would repeat
+// forever, so it answers no.
 // https://gist.github.com/r0l1/3dcbb0c8f6cfe9c66ab8008f55f8f28b
 func AskConfirm(prompt string) bool {
-	reader := bufio.NewReader(os.Stdin)
+	reader := bufio.NewReader(promptInput)
 	for {
 		fmt.Printf("%s [y/n]: ", prompt)
 		input, err := reader.ReadString('\n')
-		if err != nil {
-			fmt.Printf("[-] Failed to read user input\n")
-			continue
-		}
 		input = strings.ToLower(strings.TrimSpace(input))
 		if input == "y" || input == "yes" {
 			return true
 		} else if input == "n" || input == "no" {
 			return false
 		}
+		if err != nil {
+			fmt.Printf("\n[-] Failed to read user input, answering no\n")
+			return false
+		}
 	}
 }
 
+// AskVariable sets environmentVariable to the line it reads. When nothing can
+// be read, it leaves the variable unchanged.
 // https://gist.github.com/r0l1/3dcbb0c8f6cfe9c66ab8008f55f8f28b
 func AskVariable(prompt string, environmentVariable string) {
-	reader := bufio.NewReader(os.Stdin)
-	for {
-		fmt.Printf("%s: ", prompt)
-		input, err := reader.ReadString('\n')
-		if err != nil {
-			fmt.Printf("[-] Failed to read user input\n")
-			continue
-		}
-		input = strings.TrimSpace(input)
-		mythicEnv.SetDefault(environmentVariable, input)
-		mythicEnv.Set(environmentVariable, input)
-		writeMythicEnvironmentVariables()
+	reader := bufio.NewReader(promptInput)
+	fmt.Printf("%s: ", prompt)
+	input, err := reader.ReadString('\n')
+	if err != nil && input == "" {
+		fmt.Printf("\n[-] Failed to read user input, leaving %s unchanged\n", environmentVariable)
 		return
 	}
+	input = strings.TrimSpace(input)
+	mythicEnv.SetDefault(environmentVariable, input)
+	mythicEnv.Set(environmentVariable, input)
+	writeMythicEnvironmentVariables()
 }
 func Initialize() {
 	parseMythicEnvironmentVariables()
