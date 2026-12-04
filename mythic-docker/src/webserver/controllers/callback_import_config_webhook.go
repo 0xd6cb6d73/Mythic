@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -251,23 +252,12 @@ VALUES (:total_chunks, :chunks_received, :complete, :is_payload, :filename, :ope
 			switch v := build.Value.(type) {
 			case map[string]interface{}:
 				if _, ok = v["enc_key"]; ok {
-					buildParameterInstance.Value = v["value"].(string)
-					encKey, err := base64.StdEncoding.DecodeString(v["enc_key"].(string))
+					buildParameterInstance.Value, buildParameterInstance.EncKey, buildParameterInstance.DecKey, err = importedCryptoValue(v)
 					if err != nil {
-						logging.LogError(err, "Failed to decode encryption key")
+						logging.LogError(err, "Failed to read crypto build parameter")
 						c.JSON(http.StatusOK, gin.H{"status": "error", "error": err.Error()})
 						return
 					}
-
-					buildParameterInstance.EncKey = &encKey
-					decKey, err := base64.StdEncoding.DecodeString(v["dec_key"].(string))
-					if err != nil {
-						logging.LogError(err, "Failed to decode decryption key")
-						c.JSON(http.StatusOK, gin.H{"status": "error", "error": err.Error()})
-						return
-					}
-
-					buildParameterInstance.DecKey = &decKey
 				} else {
 					buildParameterInstance.Value, err = rabbitmq.GetFinalStringForDatabaseInstanceValueFromUserSuppliedValue(buildParameter.ParameterType, build.Value)
 					if err != nil {
@@ -427,20 +417,10 @@ func ensureC2Profile(c2Info rabbitmq.PayloadConfigurationC2Profile, operationID 
 		switch v := paramValue.(type) {
 		case map[string]interface{}:
 			if _, ok := v["enc_key"]; ok {
-				c2ProfileParameterInstance.Value = v["value"].(string)
-				encKey, err := base64.StdEncoding.DecodeString(v["enc_key"].(string))
+				c2ProfileParameterInstance.Value, c2ProfileParameterInstance.EncKey, c2ProfileParameterInstance.DecKey, err = importedCryptoValue(v)
 				if err != nil {
-					logging.LogError(err, "Failed to decode encryption key")
+					logging.LogError(err, "Failed to read crypto c2 profile parameter")
 					return err
-				} else {
-					c2ProfileParameterInstance.EncKey = &encKey
-				}
-				decKey, err := base64.StdEncoding.DecodeString(v["dec_key"].(string))
-				if err != nil {
-					logging.LogError(err, "Failed to decode decryption key")
-					return err
-				} else {
-					c2ProfileParameterInstance.DecKey = &decKey
 				}
 			} else {
 				c2ProfileParameterInstance.Value, err = rabbitmq.GetFinalStringForDatabaseInstanceValueFromUserSuppliedValue(c2ProfileParameter.ParameterType, paramValue)
@@ -518,4 +498,39 @@ func ensureCommands(cmdName string, payloadTypeID int, callbackID int, payloadID
 		return err
 	}
 	return nil
+}
+
+// importedCryptoValue reads a crypto parameter as exports write it: a string
+// value with base64 enc_key and dec_key, either of which is null when the
+// parameter has no key. Configurations come from users, so every field is
+// checked instead of assumed.
+func importedCryptoValue(v map[string]interface{}) (string, *[]byte, *[]byte, error) {
+	value, ok := v["value"].(string)
+	if !ok {
+		return "", nil, nil, errors.New("crypto parameter value must be a string")
+	}
+	encKey, err := importedCryptoKey(v["enc_key"], "encryption")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	decKey, err := importedCryptoKey(v["dec_key"], "decryption")
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return value, encKey, decKey, nil
+}
+
+func importedCryptoKey(raw interface{}, name string) (*[]byte, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("%s key must be a base64 string", name)
+	}
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode %s key: %w", name, err)
+	}
+	return &key, nil
 }
