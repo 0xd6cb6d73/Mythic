@@ -713,7 +713,12 @@ func recursiveProcessAgentMessage(agentMessageInput *AgentMessageRawInput) recur
 	if err != nil {
 		errorMessage := err.Error() + "\n"
 		errorMessage += fmt.Sprintf("Connection from %s via %s\n", agentMessageInput.RemoteIP, agentMessageInput.C2Profile)
-		go SendAllOperationsMessage(errorMessage, uuidInfo.OperationID, messageUUID.String(), database.MESSAGE_LEVEL_AGENT_MESSGAGE, true)
+		// A failed lookup can return no information at all.
+		operationID := 0
+		if uuidInfo != nil {
+			operationID = uuidInfo.OperationID
+		}
+		go SendAllOperationsMessage(errorMessage, operationID, messageUUID.String(), database.MESSAGE_LEVEL_AGENT_MESSGAGE, true)
 		logging.LogError(err, errorMessage)
 		instanceResponse.Err = errors.New(errorMessage)
 		return instanceResponse
@@ -777,7 +782,8 @@ func LookupEncryptionData(c2profile string, messageUUID string, updateCheckinTim
 
 	if uuidInfo := getCachedUUIDInfo(c2profile, messageUUID); uuidInfo != nil {
 		if err := validatePayloadAndStagingCanCreateCallbacks(uuidInfo); err != nil {
-			return nil, err
+			// Callers can still report the failure to the payload's operation.
+			return uuidInfo, err
 		}
 		updateCachedCallbackCheckin(uuidInfo, updateCheckinTime)
 		return uuidInfo, nil
@@ -972,7 +978,7 @@ func LookupEncryptionData(c2profile string, messageUUID string, updateCheckinTim
 		}
 	}
 	if err := validatePayloadAndStagingCanCreateCallbacks(&newCache); err != nil {
-		return nil, err
+		return &newCache, err
 	}
 	uuidInfo, alreadyCached := cacheUUIDInfo(c2profile, messageUUID, &newCache)
 	if alreadyCached {
