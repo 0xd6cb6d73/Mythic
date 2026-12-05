@@ -2940,6 +2940,45 @@ func handleAgentMessagePostResponseEdges(uuidInfo *cachedUUIDInfo, edges *[]agen
 		}
 	}
 }
+
+// p2pConnection names a P2P connection the way an agent does in its edge
+// announcements and delegate messages: the parent's UUID, the UUID the parent
+// uses for the connection, and the C2 profile.
+type p2pConnection struct {
+	Source      string
+	Destination string
+	C2Profile   string
+}
+
+// applyAgentMessageEdges applies an agent message's edge announcements and
+// returns the connections they report closed. The message's delegates must be
+// processed only after this returns. A parent that replaces its connection to
+// a child reports the old connection's edge removed in the same message that
+// carries the child's first message on the new one. Applied concurrently, the
+// removal could end the edge after that delegate found it still active and
+// added none, leaving the child without a route.
+func applyAgentMessageEdges(uuidInfo *cachedUUIDInfo, edges []agentMessagePostResponseEdges) map[p2pConnection]bool {
+	handleAgentMessagePostResponseEdges(uuidInfo, &edges)
+	closed := map[p2pConnection]bool{}
+	for _, edge := range edges {
+		if edge.Action == "remove" {
+			closed[p2pConnection{Source: edge.Source, Destination: edge.Destination, C2Profile: edge.C2Profile}] = true
+		}
+	}
+	return closed
+}
+
+// addImplicitP2PEdge records the edge from parentUUID to childUUID that a
+// forwarded delegate implies, unless the same message reported the delegate's
+// connection closed. That delegate was read before the close, and adding the
+// edge again would keep routing tasks to a child that is gone.
+func addImplicitP2PEdge(closed map[p2pConnection]bool, parentUUID string, delegate delegateMessage, childUUID string, operationID int) bool {
+	if closed[p2pConnection{Source: parentUUID, Destination: delegate.SuppliedUuid, C2Profile: delegate.C2ProfileName}] {
+		return false
+	}
+	go callbackGraph.AddByAgentIds(parentUUID, childUUID, delegate.C2ProfileName, operationID)
+	return true
+}
 func handleAgentMessagePostResponseAlerts(operationID int, callbackID int, displayID int, alerts *[]agentMessagePostResponseAlert) {
 	if alerts == nil {
 		return

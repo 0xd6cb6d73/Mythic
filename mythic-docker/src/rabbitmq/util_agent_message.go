@@ -482,13 +482,14 @@ func processAgentMessageContent(agentMessageInput *AgentMessageRawInput, uuidInf
 		appendPendingAgentRPCResponses(&response, pendingAgentRPCResults)
 	}
 
+	closedConnections := map[p2pConnection]bool{}
 	if _, ok := decryptedMessage[CALLBACK_MESSAGE_KEY_EDGES]; ok {
 		// this means we have some sort of add/remove announcement
 		edges := []agentMessagePostResponseEdges{}
 		if err := mapstructure.Decode(decryptedMessage[CALLBACK_MESSAGE_KEY_EDGES], &edges); err != nil {
 			logging.LogError(err, "Failed to process out edge information")
 		} else {
-			go handleAgentMessagePostResponseEdges(uuidInfo, &edges)
+			closedConnections = applyAgentMessageEdges(uuidInfo, edges)
 		}
 	}
 	if _, ok := decryptedMessage[CALLBACK_MESSAGE_KEY_DELEGATES]; ok {
@@ -522,7 +523,7 @@ func processAgentMessageContent(agentMessageInput *AgentMessageRawInput, uuidInf
 						newResponse.MythicUuid = delegateResponse.NewCallbackUUID
 						newResponse.NewUuid = delegateResponse.NewCallbackUUID
 						// we got an implicit new callback relationship, mark it
-						go callbackGraph.AddByAgentIds(instanceResponse.OuterUuid, delegateResponse.NewCallbackUUID, delegate.C2ProfileName, uuidInfo.OperationID)
+						addImplicitP2PEdge(closedConnections, instanceResponse.OuterUuid, delegate, delegateResponse.NewCallbackUUID, uuidInfo.OperationID)
 					} else {
 						if delegateResponse.OuterUuid != "" && delegateResponse.OuterUuid != delegate.SuppliedUuid {
 							newResponse.MythicUuid = delegateResponse.OuterUuid
@@ -530,7 +531,7 @@ func processAgentMessageContent(agentMessageInput *AgentMessageRawInput, uuidInf
 						} else {
 							newResponse.SuppliedUuid = delegate.SuppliedUuid
 						}
-						go callbackGraph.AddByAgentIds(instanceResponse.OuterUuid, delegateResponse.OuterUuid, delegate.C2ProfileName, uuidInfo.OperationID)
+						addImplicitP2PEdge(closedConnections, instanceResponse.OuterUuid, delegate, delegateResponse.OuterUuid, uuidInfo.OperationID)
 					}
 					//go callbackGraph.AddByAgentIds(outerUUID, delegateResponse.OuterUuid, delegate.C2ProfileName)
 					delegateResponses = append(delegateResponses, newResponse)
